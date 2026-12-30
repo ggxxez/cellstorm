@@ -73,6 +73,14 @@ def test_functions(compute, formula, python):
         assert g == want or isinstance(g, float) and g == pytest.approx(want, rel=1e-13), (x, g, want)
 
 
+def test_subtotal(compute):
+    data = {"B1": 2, "B2": 5, "B3": "x", "B4": "=SUBTOTAL(9,B1:B2)"}
+    for code, want in ((1, 3.5), (2, 2.0), (4, 5.0), (5, 2.0), (6, 10.0), (9, 7.0), (109, 7.0), (12, "#VALUE!")):
+        assert compute(f"SUBTOTAL({code},B1:B4)", [1.0], **data) == [want]
+    assert compute("SUBTOTAL(1,D1:D3)", [1.0]) == ["#DIV/0!"]
+    assert compute("SUBTOTAL(9,D1:D3)", [1.0]) == [0.0]
+
+
 def test_dates(compute):
     zero, days = datetime.date(1899, 12, 30), np.arange(61.0, 80000.0, 13.0)
     dates = [zero + datetime.timedelta(days=int(d)) for d in days]
@@ -102,6 +110,8 @@ def test_loans(compute):
     for r, p in zip(rates[1:], pay[1:]):
         assert p == pytest.approx(1000 * r / (1 - (1 + r) ** -360), rel=1e-12)
     assert compute("IPMT(A1,7,36,-1000)+PPMT(A1,7,36,-1000)-PMT(A1,36,-1000)", rates) == pytest.approx([0] * 4, abs=1e-10)
+    # After 359 payments at 8% a period, the amount owed is lost in rounding.
+    assert compute("IPMT(A1,360,360,-10000)", [0.005, 0.08])[1] == "#UNSUPPORTED!"
     assert compute("PV(A1,36,PMT(A1,36,-1000))", rates) == pytest.approx([-1000] * 4)
     assert compute("NPV(IRR(B1:B4),B1:B4)*0+IRR(B1:B4)*A1", [1.0], B1=-1000, B2=300, B3=420, B4=680) == pytest.approx([0.1634056], rel=1e-6)
 

@@ -61,8 +61,8 @@ class Mismatch(Exception):
 class Native:
     """Machine code for one set of inputs and outputs."""
 
-    def __init__(self, graph, outputs):
-        self.plan = graph.plan(outputs)
+    def __init__(self, graph, outputs, everything=False):
+        self.plan = graph.plan(outputs, everything)
         self.code = Compiler(graph, self.plan, outputs, llvm.get_default_triple().split("-")[0])
         self.inputs, self.outputs = len(graph.inputs), len(outputs)
         self.ir = self.code.module()
@@ -227,13 +227,13 @@ def same(ours, saved, tolerance, scale=0.0) -> bool:
     return abs(ours - saved) <= max(tolerance * max(abs(ours), abs(saved)), 1e-14 * scale)
 
 
-def verify(book, inputs, outputs, tolerance=1e-9) -> Report:
+def verify(book, inputs, outputs, tolerance=1e-9, everything=False) -> Report:
     """Compile every cell between the inputs and outputs, run the file's own inputs, compare each cell."""
     graph, report = Graph(book, inputs), Report()
-    order = [k for k in graph.plan(outputs).order]
+    order = graph.plan(outputs, everything).order
     if not order:
         return report
-    native = Native(graph, order)
+    native = Native(graph, order, everything)
     base = np.array([[(graph.cell(k).value if graph.cell(k) else None) or 0.0] for k in inputs], dtype=np.float64).reshape(-1, 1)
     raw = native(base, 1)
     report.refused = native.plan.refused

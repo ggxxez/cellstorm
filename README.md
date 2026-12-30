@@ -45,7 +45,8 @@ Reproduce with `python bench/bench.py`.
 
 ## Is it right?
 
-A fast wrong number is worse than none, so cellstorm refuses what it cannot reproduce and checks itself every time.
+A fast wrong number is worse than none, so cellstorm refuses what it cannot reproduce and checks itself every time. I have no copy of Excel,
+so I have not run it side by side with Excel myself. Excel stores its results inside every file it saves, and those are what I compare with.
 
 - **On every compile** it recomputes each compiled cell from the file's own inputs and compares it with the value Excel saved in the file.
   If one differs, you get an error instead of results.
@@ -55,8 +56,8 @@ A fast wrong number is worse than none, so cellstorm refuses what it cannot repr
 
 | Formulas | |
 |---|---|
-| Same as the value Excel saved | 413,140 |
-| Refused | 59,425 |
+| Same as the value Excel saved | 413,244 |
+| Refused | 59,321 |
 | Different | 10 |
 
 Of the other files, 1,630 had no formulas and 154 were left out: 86 with more than 6,000 formulas, 35 that use Lotus 1-2-3 rules, 25 not saved
@@ -64,6 +65,9 @@ by Excel, 5 that took over 10 seconds and 3 set to calculate with rounded values
 
 Of the 10 differences, nine are in a file saved without recalculating, and one is rounding noise of 0.0000000004 in a balance that cancels to zero.
 The first run on this sample also showed a real bug, since fixed: `SUMIF` missed numbers stored as text. So this sample is no longer unseen.
+
+Real files confirm 65 of the 82 functions. The other 17, among them `MOD`, `IPMT` and `COUNTIFS`, are checked only against Python, LibreOffice or
+their definition so far. `tests/excel/make_cases.py` writes 4,421 questions about all of them: open the file in Excel, save it, and run `cellstorm check`.
 
 ## How it works
 
@@ -74,7 +78,8 @@ The first run on this sample also showed a real bug, since fixed: `SUMIF` missed
    `#DIV/0!` spreads through arithmetic at no cost. A power that many rows repeat, such as `(1+rate)^(1/12)`, is computed once. That alone made the
    example 13 times faster.
 5. **Match Excel, not the textbook.** Excel compares 15 digits, rounds half away from zero in decimal, turns a nearly cancelled final subtraction into
-   0, computes whole powers by repeated squaring, and reads `-2^2` as 4.
+   0, computes whole powers by repeated squaring, and reads `-2^2` as 4. The code brings its own `exp` and `ln`, because those of Linux, macOS and Windows
+   differ in the last bit. The tests pass on all three, and on ARM.
 
 `hunt` then moves each input on its own through about 2,000 values, narrows every break or jump down to neighbouring numbers, tries 65,536
 random combinations, and cuts each failing one to the fewest inputs that still cause it.
@@ -101,7 +106,7 @@ print((result["Summary!B4"] > 0).mean())   # how often buying wins
 
 ## Limits
 
-- 81 functions. Refused when they depend on an input: array formulas, building text, `INDIRECT` and `OFFSET`, table references, circular
+- 82 functions. Refused when they depend on an input: array formulas, building text, `INDIRECT` and `OFFSET`, table references, circular
   references, and the less common functions. `cellstorm check` lists what a file is missing.
 - The self-check needs saved values. Files written by a library such as openpyxl have none until Excel or LibreOffice saves them.
 - The self-check covers the inputs in the file. A branch that only other inputs reach relies on the tests above.

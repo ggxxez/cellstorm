@@ -110,7 +110,8 @@ class Graph:
                         if (r, c) in cells:
                             yield area[0], r, c
 
-    def plan(self, outputs) -> Plan:
+    def plan(self, outputs, everything=False) -> Plan:
+        """everything: compute also the cells that no input can change, instead of keeping their saved value."""
         p, state, varies = Plan(), {}, set(self.inputs)
         for root in outputs:
             stack = [(root, None)]
@@ -145,7 +146,7 @@ class Graph:
                     blocked = next((p.refused[d] for d in p.uses[key] if d in p.refused), None)
                     if blocked:
                         p.refused.setdefault(key, blocked)
-                    if any(d in varies for d in p.uses[key]) or self.cell(key).value is None:
+                    if everything or any(d in varies for d in p.uses[key]) or self.cell(key).value is None:
                         varies.add(key)
                         p.trees[key] = self.cell(key).formula
                         p.order.append(key)

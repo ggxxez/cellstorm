@@ -36,7 +36,7 @@ def check(args):
         raise Unsupported(book.problem)
     start = time.perf_counter()
     cells = formulas(book)
-    report = verify(book, constants(book), cells)
+    report = verify(book, constants(book), cells, everything=True)
     print(f"{len(cells):,} formulas, last saved by {book.application or 'an unknown program'}")
     print(f"{report.agree:,} recomputed and equal to the saved value ({time.perf_counter() - start:.1f} s)")
     if report.unsaved:

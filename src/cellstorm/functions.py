@@ -307,6 +307,16 @@ def _sumsq(k, *args):
     return k.total([k.arithmetic("*", v, v) for v, _ in k.numbers(args)])
 
 
+@function("PRODUCT")
+def _product(k, *args):
+    acc = None
+    for v, mask in k.numbers(args):
+        if mask:
+            raise Unsupported("PRODUCT over values of changing type")
+        acc = v if acc is None else k.arithmetic("*", acc, v)
+    return acc or k.const(0.0)
+
+
 def extreme(test, worst):
     def f(k, *args):
         acc, found = None, list(k.numbers(args))
@@ -332,7 +342,7 @@ FUNCTIONS["MIN"], FUNCTIONS["MAX"] = extreme("olt", math.inf), extreme("ogt", -m
 
 @function("SUBTOTAL")
 def _subtotal(k, code, *areas):
-    names = {1: "AVERAGE", 2: "COUNT", 3: "COUNTA", 4: "MAX", 5: "MIN", 7: "STDEV", 8: "STDEVP", 9: "SUM", 10: "VAR", 11: "VARP"}
+    names = {1: "AVERAGE", 2: "COUNT", 3: "COUNTA", 4: "MAX", 5: "MIN", 6: "PRODUCT", 7: "STDEV", 8: "STDEVP", 9: "SUM", 10: "VAR", 11: "VARP"}
     n = int(k.fixed(code, "a kind of subtotal"))
     if n % 100 not in names or n not in (n % 100, 100 + n % 100):
         return k.const(ExcelError("#VALUE!"))
@@ -347,7 +357,9 @@ def _subtotal(k, code, *areas):
                     continue  # Excel leaves out other subtotals
                 if cell or (sheet, r, q) in k.g.inputs:
                     kept.append(("ref", sheet, (True, r), (True, q)))
-    return FUNCTIONS[names[n % 100]](k, *kept) if kept else k.const(0.0)
+    if not kept:
+        return k.const(ExcelError("#DIV/0!") if n % 100 in (1, 7, 8, 10, 11) else 0.0)
+    return FUNCTIONS[names[n % 100]](k, *kept)
 
 
 def spread(sample, root):
@@ -849,6 +861,12 @@ def _split(interest):
         owed = k.arithmetic("+", k.arithmetic("*", _opt(k, pv), growth), k.arithmetic("*", pay, paid))
         part = neg(k, k.arithmetic("*", owed, r))
         out = part if interest else k.arithmetic("-", pay, part)
+        # What is owed near the end of a long loan at a high rate is a tiny difference of huge numbers: few digits survive.
+        grown = k.finite(k.arithmetic("*", _opt(k, pv), growth))
+        noise = k.op(f"fmul {V} {intrinsic(k, 'fabs', grown)}, {splat(2.0**-50)}")
+        limit = k.op(f"fmul {V} {intrinsic(k, 'fabs', k.finite(owed))}, {splat(1e-10)}")
+        lost = k.op(f"fcmp ogt {V} {noise}, {limit}")
+        out = k.when(lost, REFUSED, out)
         at, end = k.strict(k.eval(period)), k.strict(k.eval(periods))
         outside = k.op(f"or {M} {k.op(f'fcmp olt {V} {at.ssa}, {splat(1.0)}')}, {k.op(f'fcmp ogt {V} {at.ssa}, {end.ssa}')}")
         return k.when(outside, "#NUM!", out)

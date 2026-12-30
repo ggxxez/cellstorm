@@ -30,3 +30,4 @@ line-length = 180
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["B008", "B905"]
+per-file-ignores = {"tests/excel/make_cases.py" = ["E501"]}
