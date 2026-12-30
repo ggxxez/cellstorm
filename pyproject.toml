@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cellstorm"
+version = "0.1.0"
+description = "Compile an Excel workbook to native code, run it a million times, and find where it breaks"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["llvmlite>=0.46", "numpy>=1.26"]
+
+[project.optional-dependencies]
+dev = ["pytest", "openpyxl", "ruff"]
+
+[project.scripts]
+cellstorm = "cellstorm.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cellstorm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 180
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["B008", "B905"]
