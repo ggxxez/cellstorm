@@ -1,5 +1,6 @@
 """Small workbooks made on the spot, checked against Python's own arithmetic."""
 import datetime
+import decimal
 import math
 import pathlib
 
@@ -197,6 +198,19 @@ def test_repeated_powers(tmp_path):
     assert out["S!B399"][0] == pytest.approx(399 * root + 1.1**root, rel=1e-14)
     assert out.shown("S!B1")[1] == "#NUM!"
     assert m.native.ir.count("@power(<8 x double>") <= 4
+
+
+def test_exp_and_ln_give_the_same_bits_everywhere(compute):
+    """Compared with 50-digit arithmetic: within 0.51 units in the last place, and nearly always the nearest double."""
+    x = np.random.default_rng(3).uniform(-700, 700, 3000)
+    for formula, points, exact in (("EXP(A1)", x, lambda d: d.exp()), ("LN(A1)", np.exp(x), lambda d: d.ln()), ("LN(A1)", 1 + x / 1e5, lambda d: d.ln())):
+        with decimal.localcontext() as context:
+            context.prec, wrong = 50, 0
+            for p, y in zip(points.tolist(), compute(formula, points)):
+                true = exact(decimal.Decimal(p))
+                assert abs(decimal.Decimal(y) - true) <= decimal.Decimal(0.51 * math.ulp(float(true)))
+                wrong += y != float(true)
+            assert wrong <= 15
 
 
 def test_command_line(tmp_path, capsys):

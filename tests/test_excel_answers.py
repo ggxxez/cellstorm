@@ -3,7 +3,6 @@ import collections
 import gzip
 import pathlib
 import re
-import sys
 
 import numpy as np
 import pytest
@@ -16,7 +15,6 @@ from cellstorm.reader import Cell, ExcelError, Sheet, Workbook
 DATA = pathlib.Path(__file__).parent / "data" / "excel_answers.tsv.gz"
 ROWS = [line.split("\t") for line in gzip.decompress(DATA.read_bytes()).decode().split("\n")[:-1]]
 SIZE = 500
-sys.setrecursionlimit(20_000)  # one row adds up a thousand cells
 
 
 def at(a):
@@ -26,13 +24,25 @@ def at(a):
 
 def on_sheet(tree, prefix):
     """The same formula with its references moved to sheets of its own."""
-    if tree[0] in ("ref", "range"):
-        return tree[0], f"{prefix}{tree[1] or 's'}", *tree[2:]
-    return tuple(on_sheet(x, prefix) if isinstance(x, tuple) and x and isinstance(x[0], str) and x[0] in KINDS
-                 else tuple(on_sheet(y, prefix) for y in x) if tree[0] == "call" and isinstance(x, tuple) else x for x in tree)
+    kind = tree[0]
+    if kind in ("ref", "range"):
+        return kind, f"{prefix}{tree[1] or 's'}", *tree[2:]
+    if kind == "call":
+        return kind, tree[1], tuple(on_sheet(x, prefix) for x in tree[2])
+    if kind in ("neg", "pos", "pct", "paren"):
+        return kind, on_sheet(tree[1], prefix)
+    if kind != "bin":
+        return tree
+    spine = []  # one row adds up a thousand cells, which nests a thousand deep on the left
+    while tree[0] == "bin":
+        spine.append(tree)
+        tree = tree[2]
+    out = on_sheet(tree, prefix)
+    for _, op, _, right in reversed(spine):
+        out = "bin", op, out, on_sheet(right, prefix)
+    return out
 
 
-KINDS = {"num", "str", "bool", "err", "missing", "ref", "range", "name", "neg", "pos", "pct", "paren", "bin", "call"}
 VALUE = {"n": float, "b": lambda v: v == "TRUE", "s": str, "e": ExcelError}
 
 

@@ -35,7 +35,8 @@ def _target():
             llvm.initialize_native_target()
             llvm.initialize_native_asmprinter()
             libm = ctypes.CDLL("ucrtbase" if os.name == "nt" else ctypes.util.find_library("m") or None)
-            for name in ("exp", "log", "log10", "pow", "expm1", "log1p", "sin", "cos", "tan", "atan", "erfc"):
+            # fma, floor, trunc and rint are called only on processors without instructions for them.
+            for name in ("fma", "floor", "trunc", "rint", "log10", "pow", "expm1", "log1p", "sin", "cos", "tan", "atan", "erfc"):
                 llvm.add_symbol(name, ctypes.cast(getattr(libm, name), ctypes.c_void_p).value)
             llvm.add_symbol("cs_digits15", ctypes.cast(_digits15, ctypes.c_void_p).value)
             _TARGET = llvm.Target.from_default_triple()

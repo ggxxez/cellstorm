@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import struct
 
+from .elementary import source
 from .formula import ERRORS
 
 LANES = 8
@@ -63,8 +64,6 @@ SOURCE = f"""
 @p10 = private constant [23 x double] [{_P10D}]
 @p10i = private constant [19 x i64] [{_P10I}]
 declare double @cs_digits15(double)
-declare double @exp(double)
-declare double @log(double)
 declare double @log10(double)
 declare double @pow(double, double)
 declare double @expm1(double)
@@ -338,9 +337,13 @@ frac:
   %ax = call double @llvm.fabs.f64(double %x)
   %half = fcmp oeq double %ay, 5.0e-1
   %rt = call double @llvm.sqrt.f64(double %ax)
-  %ln = call double @log(double %ax)
+  %vx = insertelement {V} {splat(1.0)}, double %ax, i32 0
+  %vl = call {V} @v_log({V} %vx)
+  %ln = extractelement {V} %vl, i32 0
   %pr = fmul double %ay, %ln
-  %ex = call double @exp(double %pr)
+  %vp = insertelement {V} zeroinitializer, double %pr, i32 0
+  %ve = call {V} @v_exp({V} %vp)
+  %ex = extractelement {V} %ve, i32 0
   %pv = select i1 %half, double %rt, double %ex
   %iv = fdiv double 1.0, %pv
   %g = select i1 %neg, double %iv, double %pv
@@ -361,5 +364,30 @@ root:
   %rr = select i1 %ok, double %ng, double {_err("#NUM!")}
   ret double %rr
 }}
-{_per_lane("power", "power1", 2)}
-""" + "\n".join(_per_lane(f"v_{f}", f, 1) for f in ("exp", "log", "log10", "expm1", "log1p", "sin", "cos", "tan", "atan", "erfc"))
+{_per_lane("power_slow", "power1", 2)}
+
+; The common case of a power: positive bases and fractional exponents in every lane.
+define internal {V} @power({V} %x, {V} %y) {{
+  %ay = call {V} @llvm.fabs.v{LANES}f64({V} %y)
+  %fy = call {V} @llvm.floor.v{LANES}f64({V} %ay)
+  %c1 = fcmp ogt {V} %x, zeroinitializer
+  %c2 = fcmp one {V} %ay, %fy
+  %c3 = fcmp one {V} %ay, {splat(0.5)}
+  %c4 = and {M} %c1, %c2
+  %c5 = and {M} %c3, %c4
+  %bits = bitcast {M} %c5 to i{LANES}
+  %all = icmp eq i{LANES} %bits, -1
+  br i1 %all, label %fast, label %slow
+slow:
+  %s = call {V} @power_slow({V} %x, {V} %y)
+  ret {V} %s
+fast:
+  %ln = call {V} @v_log({V} %x)
+  %p = fmul {V} %ay, %ln
+  %e = call {V} @v_exp({V} %p)
+  %inv = fdiv {V} {splat(1.0)}, %e
+  %neg = fcmp olt {V} %y, zeroinitializer
+  %r = select {M} %neg, {V} %inv, {V} %e
+  ret {V} %r
+}}
+""" + source(LANES) + "\n".join(_per_lane(f"v_{f}", f, 1) for f in ("log10", "expm1", "log1p", "sin", "cos", "tan", "atan", "erfc"))
