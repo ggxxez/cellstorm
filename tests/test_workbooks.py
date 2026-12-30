@@ -84,6 +84,17 @@ def test_dates(compute):
     assert compute("EDATE(A1,1)", [43861.0, 43890.0]) == [43890.0, 43919.0]  # 31 and 29 January 2020 + 1 month
 
 
+def test_dates_from_1904_are_refused(tmp_path):
+    wb = openpyxl.Workbook()
+    wb.epoch = openpyxl.utils.datetime.CALENDAR_MAC_1904
+    ws = wb.active
+    ws.title, ws["A1"], ws["B1"], ws["C1"] = "S", 40000, "=YEAR(A1)", "=A1+1"
+    wb.save(tmp_path / "b.xlsx")
+    assert Model(tmp_path / "b.xlsx", ["S!A1"], ["S!C1"]).run({"S!A1": [1.0]})["S!C1"][0] == 2.0
+    with pytest.raises(Unsupported, match="1904"):
+        Model(tmp_path / "b.xlsx", ["S!A1"], ["S!B1"])
+
+
 def test_loans(compute):
     rates = [0.0, 0.01, 0.005, 0.2]
     pay = compute("PMT(A1,360,-1000)", rates)

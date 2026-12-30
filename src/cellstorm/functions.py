@@ -666,6 +666,8 @@ def _concatenate(k, *parts):
 
 
 def _day(k, n):
+    if k.g.book.from_1904:
+        raise Unsupported("dates counted from 1904")
     v = k.whole(k.eval(n))
     # Before March 1900 Excel counts a 29 February that never was.
     low = k.op(f"fcmp olt {V} {v.ssa}, {splat(61.0)}")
@@ -705,6 +707,8 @@ for _i, _part in enumerate(("YEAR", "MONTH", "DAY")):
 
 def _serial(k, year, month, day):
     """The serial number of a day; the month may run past 12 or below 1."""
+    if k.g.book.from_1904:
+        raise Unsupported("dates counted from 1904")
     def whole(v, d):
         return floor(k, k.arithmetic("/", v, k.const(float(d))))
 

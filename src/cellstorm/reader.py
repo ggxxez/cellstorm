@@ -38,6 +38,7 @@ class Workbook:
     names: dict = field(default_factory=dict)  # (casefolded sheet or None, casefolded name) -> tree
     application: str = ""
     problem: str | None = None  # a setting that changes how every formula is computed
+    from_1904: bool = False  # days are counted from 1904, as old versions of Excel for Mac did
 
 
 def _local(tag: str) -> str:
@@ -87,6 +88,8 @@ def read(path) -> Workbook:
             tag = _local(e.tag)
             if tag == "calcPr" and e.get("fullPrecision") in ("0", "false"):
                 book.problem = "the workbook calculates with precision as displayed"
+            elif tag == "workbookPr":
+                book.from_1904 = _on(e.get("date1904"))
             elif tag == "sheets":
                 for s in e:
                     kind, target = links.get(s.get(_REL), (None, None))
