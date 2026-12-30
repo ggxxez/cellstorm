@@ -218,17 +218,20 @@ class Report:
         self.differ, self.refused = [], {}
 
 
-def same(ours, saved, tolerance, scale=0.0) -> bool:
-    """scale: the size of the numbers that went in, which bounds what a rounding error can leave after they cancel."""
+def same(ours, saved, tolerance, noise=0.0) -> bool:
+    """noise: the absolute difference that rounding can leave when large numbers cancel."""
     if isinstance(ours, str) or isinstance(saved, str):
         return type(ours) is type(saved) and str(ours) == str(saved)
     if isinstance(ours, bool) or isinstance(saved, bool):
         return ours is saved or ours == saved and type(ours) is type(saved)
-    return abs(ours - saved) <= max(tolerance * max(abs(ours), abs(saved)), 1e-14 * scale)
+    return abs(ours - saved) <= max(tolerance * max(abs(ours), abs(saved)), noise)
 
 
-def verify(book, inputs, outputs, tolerance=1e-9, everything=False) -> Report:
-    """Compile every cell between the inputs and outputs, run the file's own inputs, compare each cell."""
+def verify(book, inputs, outputs, tolerance=1e-9, everything=False, slack=1e-14) -> Report:
+    """Compile every cell between the inputs and outputs, run the file's own inputs, compare each cell.
+
+    A difference counts when it is above `tolerance` relative to the value and above `slack` relative to the largest number the formula reads.
+    """
     graph, report = Graph(book, inputs), Report()
     order = graph.plan(outputs, everything).order
     if not order:
@@ -249,7 +252,7 @@ def verify(book, inputs, outputs, tolerance=1e-9, everything=False) -> Report:
         ours = decode(raw[i], native.code.meta[k], native.code.table)[0]
         if ours == "#UNSUPPORTED!":
             report.refused[k] = (k, "a case the compiler does not reproduce")
-        elif same(ours, saved, tolerance, max((abs(v) for d in native.plan.uses[k] if type(v := graph.cell(d).value) is float), default=0.0)):
+        elif same(ours, saved, tolerance, slack * max((abs(v) for d in native.plan.uses[k] if type(v := graph.cell(d).value) is float), default=0.0)):
             report.agree += 1
         else:
             report.differ.append((k, ours, saved))

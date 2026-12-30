@@ -178,6 +178,7 @@ done:
 }}
 
 ; mode 0 rounds half away from zero, 1 always away from zero, 2 always toward zero; d is the number of places.
+; Excel rounds up by cutting off and then adding one unit, so ROUNDUP(0.285,2) is 0.28 + 0.01 = 0.29000000000000004.
 define internal double @round1(double %x, i64 %d, i64 %mode) {{
   %ax = call double @llvm.fabs.f64(double %x)
   %nan = fcmp uno double %x, %x
@@ -223,13 +224,14 @@ cut:
   %qi = getelementptr i64, ptr @p10i, i64 %jj
   %P = load i64, ptr %qi
   %half = lshr i64 %P, 1
-  %Pm1 = sub i64 %P, 1
   %isup = icmp eq i64 %mode, 1
   %isnear = icmp eq i64 %mode, 0
-  %a1 = select i1 %isup, i64 %Pm1, i64 0
-  %a2 = select i1 %isnear, i64 %half, i64 %a1
+  %a2 = select i1 %isnear, i64 %half, i64 0
   %ms = add i64 %m, %a2
   %q = udiv i64 %ms, %P
+  %rest = urem i64 %m, %P
+  %cuts = icmp ne i64 %rest, 0
+  %more = and i1 %isup, %cuts
   %qf = uitofp i64 %q to double
   %pos = icmp sge i64 %d, 0
   %nd = sub i64 0, %d
@@ -238,7 +240,11 @@ cut:
   %p = load double, ptr %pd
   %r1 = fdiv double %qf, %p
   %r2 = fmul double %qf, %p
-  %r = select i1 %pos, double %r1, double %r2
+  %r3 = select i1 %pos, double %r1, double %r2
+  %u1 = fdiv double 1.0, %p
+  %u = select i1 %pos, double %u1, double %p
+  %u2 = select i1 %more, double %u, double 0.0
+  %r = fadd double %r3, %u2
   %s = call double @llvm.copysign.f64(double %r, double %x)
   %isz = fcmp oeq double %s, 0.0
   %out = select i1 %isz, double 0.0, double %s
@@ -273,11 +279,13 @@ fast:
   %isup = icmp eq i64 %mode, 1
   %gt = fcmp ogt {V} %fr, {splat(0.5)}
   %one1 = select {M} %gt, {V} {splat(1.0)}, {V} zeroinitializer
-  %one2 = select i1 %isup, {V} {splat(1.0)}, {V} zeroinitializer
-  %one = select i1 %near, {V} %one1, {V} %one2
+  %one = select i1 %near, {V} %one1, {V} zeroinitializer
   %g = fadd {V} %f, %one
   %r0 = fdiv {V} %g, %up
-  %r1 = fmul {V} %r0, %down
+  %r01 = fmul {V} %r0, %down
+  %unit = fdiv {V} %down, %up
+  %one2 = select i1 %isup, {V} %unit, {V} zeroinitializer
+  %r1 = fadd {V} %r01, %one2
   %r2 = call {V} @llvm.copysign.v{LANES}f64({V} %r1, {V} %x)
   %r = fadd {V} %r2, zeroinitializer
   ret {V} %r

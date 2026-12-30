@@ -45,29 +45,25 @@ Reproduce with `python bench/bench.py`.
 
 ## Is it right?
 
-A fast wrong number is worse than none, so cellstorm refuses what it cannot reproduce and checks itself every time. I have no copy of Excel,
-so I have not run it side by side with Excel myself. Excel stores its results inside every file it saves, and those are what I compare with.
+A fast wrong number is worse than none, so cellstorm refuses what it cannot reproduce and checks itself every time: on every compile it
+recomputes each compiled cell from the file's own inputs and compares it with the value Excel saved there. If one differs, you get an error
+instead of results. Beyond that, I compared it with Microsoft Excel in three ways.
 
-- **On every compile** it recomputes each compiled cell from the file's own inputs and compares it with the value Excel saved in the file.
-  If one differs, you get an error instead of results.
-- **Against Excel's own answers** to 14,942 formulas about rounding, comparison, powers and errors: 14,753 the same, all but 17 of them to
-  the last bit (those 17 use `PMT` and agree to 13 digits), 189 refused, none wrong. This is part of the test suite.
-- **On real workbooks**, 3,000 drawn at random from two public collections and not used during development. 1,216 had formulas and could be tested:
+| Compared with | Same | Refused | Different |
+|---|---|---|---|
+| 4,421 questions about all 82 functions, answered by Excel for the web in December 2026 | 4,346 | 75 | 0 |
+| 14,942 formulas about rounding, comparison and powers, [answered by Excel](https://github.com/MacJedi42/Spreadsheet-Accuracy-Suite) for Mac | 14,753 | 189 | 0 |
+| 472,575 formulas in 1,216 real workbooks, with the values Excel saved | 413,244 | 59,322 | 9 |
 
-| Formulas | |
-|---|---|
-| Same as the value Excel saved | 413,244 |
-| Refused | 59,321 |
-| Different | 10 |
+The first two are part of the test suite. "Same" means equal to the last bit for 4,113 and 14,736 of them; the rest, mostly loan payments and
+variances, agree to 12 digits or more. The nine differences are all in one workbook that was saved without recalculating.
 
-Of the other files, 1,630 had no formulas and 154 were left out: 86 with more than 6,000 formulas, 35 that use Lotus 1-2-3 rules, 25 not saved
-by Excel, 5 that took over 10 seconds and 3 set to calculate with rounded values.
+These comparisons found real bugs, all fixed. Excel for the web showed that `MOD` was imprecise, that `VLOOKUP` past the last column gave the wrong error,
+and that Excel's `ROUNDUP(0.285,2)` is 0.29000000000000004, because it cuts off and then adds 0.01. After copying the order of Excel's
+arithmetic in `FV`, `PV`, `MOD` and `ROUNDUP`, all of those answers match to the last bit.
 
-Of the 10 differences, nine are in a file saved without recalculating, and one is rounding noise of 0.0000000004 in a balance that cancels to zero.
-The first run on this sample also showed a real bug, since fixed: `SUMIF` missed numbers stored as text. So this sample is no longer unseen.
-
-Real files confirm 65 of the 82 functions. The other 17, among them `MOD`, `IPMT` and `COUNTIFS`, are checked only against Python, LibreOffice or
-their definition so far. `tests/excel/make_cases.py` writes 4,421 questions about all of them: open the file in Excel, save it, and run `cellstorm check`.
+The real workbooks come from 3,000 files drawn at random from two public collections. 1,630 had no formulas, and 154 were left out: 86 with more
+than 6,000 formulas, 35 that use Lotus 1-2-3 rules, 25 not saved by Excel, 5 that took over 10 seconds and 3 set to calculate with rounded values.
 
 ## How it works
 
@@ -110,7 +106,7 @@ print((result["Summary!B4"] > 0).mean())   # how often buying wins
   references, and the less common functions. `cellstorm check` lists what a file is missing.
 - The self-check needs saved values. Files written by a library such as openpyxl have none until Excel or LibreOffice saves them.
 - The self-check covers the inputs in the file. A branch that only other inputs reach relies on the tests above.
-- `PMT` and its relatives agree with Excel to about 13 digits, not to the last bit.
+- `PMT`, `IPMT`, `PPMT`, `NPV`, `IRR` and variances agree with Excel to at least 12 digits, not always to the last bit.
 - `RAND`, `NOW` and `TODAY` keep their saved value.
 - `hunt` finds problems in the range it searches. Finding nothing is not proof that there are none.
 
@@ -118,6 +114,6 @@ print((result["Summary!B4"] > 0).mean())   # how often buying wins
 
 [excel_to_code](https://github.com/tamc/excel_to_code) translates workbooks to C, and [Monaco](https://runmonaco.com) sells a compiler for Monte Carlo
 models. cellstorm adds the many-scenarios-at-once code, the check against Excel's saved values, and the search for breaking inputs. Excel's
-number rules and the test answers come from the [Spreadsheet Accuracy Suite](https://github.com/MacJedi42/Spreadsheet-Accuracy-Suite), which asked Excel itself.
+number rules and the 14,942 answers come from the [Spreadsheet Accuracy Suite](https://github.com/MacJedi42/Spreadsheet-Accuracy-Suite).
 
 Built with Claude. MIT licence.

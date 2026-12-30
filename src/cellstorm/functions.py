@@ -10,6 +10,7 @@ from .reader import ExcelError
 from .runtime import LANES, REFUSED, M, V, error_const, splat
 
 FUNCTIONS = {}
+FABS = "fabs"
 MISSING = ("missing",)
 
 
@@ -247,16 +248,36 @@ def floor(k, v):
 
 @function("INT")
 def _int(k, x):
-    return floor(k, k.strict(k.eval(x)))
+    v = k.strict(k.eval(x))
+    out = floor(k, v)
+    # Excel gives INT(2.9999999999999996) = 3. How far below a whole number that reaches is not established, so refuse nearby.
+    up = k.arithmetic("+", out, k.const(1.0))
+    gap = k.op(f"fsub {V} {up.ssa}, {v.ssa}")
+    near = k.op(f"fcmp ole {V} {gap}, {k.op(f'fmul {V} {intrinsic(k, FABS, v)}, {splat(2.0**-46)}')}")
+    whole = k.op(f"fcmp oeq {V} {out.ssa}, {v.ssa}")
+    return k.when(k.op(f"select {M} {whole}, {M} zeroinitializer, {M} {near}"), REFUSED, out)
 
 
 @function("MOD")
 def _mod(k, x, y):
+    """The exact remainder, with the sign of the divisor."""
     a, b = k.strict(k.eval(x)), k.strict(k.eval(y))
-    q = k.finite(k.arithmetic("/", a, b))
-    huge = k.op(f"fcmp ogt {V} {intrinsic(k, 'fabs', q)}, {splat(2.0**40)}")
-    out = k.arithmetic("-", a, k.arithmetic("*", b, floor(k, q)))
-    return k.when(huge, REFUSED, out)
+    size, step = c.Val(intrinsic(k, FABS, a), a.kinds), c.Val(intrinsic(k, FABS, b), b.kinds)
+    q = k.op(f"call {V} @llvm.trunc.v{LANES}f64({V} {k.op(f'fdiv {V} {size.ssa}, {step.ssa}')})")
+    huge = k.op(f"fcmp ogt {V} {q}, {splat(2.0**40)}")
+    # The rounded quotient can be one too high or too low; the fused step below is exact either way.
+    r = k.op(f"call {V} @llvm.fma.v{LANES}f64({V} {k.op(f'fneg {V} {q}')}, {V} {step.ssa}, {V} {size.ssa})")
+    low = k.op(f"fcmp olt {V} {r}, zeroinitializer")
+    r = k.op(f"select {M} {low}, {V} {k.op(f'fadd {V} {r}, {step.ssa}')}, {V} {r}")
+    high = k.op(f"fcmp oge {V} {r}, {step.ssa}")
+    r = k.op(f"select {M} {high}, {V} {k.op(f'fsub {V} {r}, {step.ssa}')}, {V} {r}")
+    down_a, down_b = (k.op(f"fcmp olt {V} {v.ssa}, zeroinitializer") for v in (a, b))
+    turn = k.op(f"and {M} {k.op(f'xor {M} {down_a}, {down_b}')}, {k.op(f'fcmp one {V} {r}, zeroinitializer')}")
+    r = k.op(f"select {M} {turn}, {V} {k.op(f'fsub {V} {step.ssa}, {r}')}, {V} {r}")
+    r = k.op(f"select {M} {down_b}, {V} {k.op(f'fsub {V} zeroinitializer, {r}')}, {V} {r}")
+    out = k.when(huge, REFUSED, c.Val(r, c.NUM))
+    zero = k.op(f"fcmp oeq {V} {b.ssa}, zeroinitializer")
+    return k.carry(k.when(zero, "#DIV/0!", out).ssa, a, b, kinds=c.NUM | c.ERR)
 
 
 def rounding(mode):
@@ -608,7 +629,9 @@ class _Lazy:
 def guard(k, index, v):
     """Index 0 means a whole row or column, which one cell cannot hold: refuse in that lane."""
     if index.is_const:
-        return v
+        return k.const(ExcelError("#VALUE!")) if index.kinds == c.NUM and index.const < 0 else v
+    below = k.op(f"fcmp olt {V} {index.ssa}, zeroinitializer")
+    v = c.Val(k.op(f"select {M} {below}, {V} {error_const('#VALUE!')}, {V} {v.ssa}"), v.kinds | c.ERR, texts=v.texts)
     zero = k.op(f"fcmp oeq {V} {index.ssa}, zeroinitializer")
     return c.Val(k.op(f"select {M} {zero}, {V} {error_const(REFUSED)}, {V} {v.ssa}"), v.kinds | c.ERR, texts=v.texts)
 
@@ -620,10 +643,10 @@ def _table(k, x, area, offset, approx, by_row):
     if at < 1:
         return k.const(ExcelError("#VALUE!"))
     box = k.area(area)
-    if at > (box[3] - box[1] if by_row else box[4] - box[2]) + 1:
-        return k.const(ExcelError("#REF!"))
     mode = 1 if approx is None else int(k.condition_const(approx))
     position = k.match(k.eval(x), [line[0] for line in keys], mode)
+    if at > (box[3] - box[1] if by_row else box[4] - box[2]) + 1:  # Excel looks first: not finding x is #N/A even so
+        return k.pick(position, [lambda: k.const(ExcelError("#REF!"))] * len(keys), "#N/A")
     choices = [lambda key=(line[at - 1] if at <= len(line) else None): k.result(k.read(key) if key else k.const(None)) for line in keys]
     return k.pick(position, choices, "#N/A")
 
@@ -784,8 +807,10 @@ def _annuity(k, rate, periods):
     r = k.when(k.op(f"fcmp ole {V} {r.ssa}, {splat(-1.0)}"), REFUSED, r) if not (r.is_const and r.const > -1) else r
     steps = k.arithmetic("*", n, k.carry(k.libm("log1p", r), r))
     steps = k.finite(steps)
+    # Past e^700 the closed forms below divide one infinity by another, and what Excel does there is not known.
+    steps = k.when(k.op(f"fcmp ogt {V} {steps.ssa}, {splat(700.0)}"), REFUSED, steps)
     less = k.carry(k.libm("expm1", steps), steps, kinds=c.NUM | c.INF)
-    return r, n, less, k.arithmetic("+", less, k.const(1.0))
+    return r, n, less, k.carry(k.libm("exp", steps), steps, kinds=c.NUM | c.INF)
 
 
 def _opt(k, n):
@@ -828,45 +853,48 @@ def _pmt(k, rate, periods, pv, fv=None, kind=None):
     return _zero_rate(k, r, lambda: neg(k, k.arithmetic("/", k.arithmetic("+", p, f), n)), usual)
 
 
+def _saved(k, rate, periods, payment, kind):
+    """Growth of 1 over the periods, and of a payment of 1 in each: the arithmetic Excel uses in FV and PV, step by step."""
+    r, n = k.strict(k.eval(rate)), k.strict(k.eval(periods))
+    r = k.when(k.op(f"fcmp ole {V} {r.ssa}, {splat(-1.0)}"), REFUSED, r) if not (r.is_const and r.const > -1) else r
+    growth = k.power(k.arithmetic("+", k.const(1.0), r), n)
+    share = k.arithmetic("/", k.arithmetic("-", growth, k.const(1.0)), r) if not (r.is_const and r.const == 0) else n
+    return r, n, growth, k.arithmetic("*", _opt(k, payment), k.arithmetic("*", share, _due(k, r, kind)))
+
+
 @function("FV")
 def _fv(k, rate, periods, payment, pv=None, kind=None):
-    r, n, less, growth = _annuity(k, rate, periods)
+    r, n, growth, paid = _saved(k, rate, periods, payment, kind)
     p, m = _opt(k, pv), _opt(k, payment)
-    due = _due(k, r, kind)
-    def usual():
-        paid = k.arithmetic("/", k.arithmetic("*", k.arithmetic("*", m, due), less), r)
-        return neg(k, k.arithmetic("+", k.arithmetic("*", p, growth), paid))
-    return _zero_rate(k, r, lambda: neg(k, k.arithmetic("+", p, k.arithmetic("*", m, n))), usual)
+    return _zero_rate(k, r, lambda: neg(k, k.arithmetic("+", p, k.arithmetic("*", m, n))), lambda: neg(k, k.arithmetic("+", k.arithmetic("*", p, growth), paid)))
 
 
 @function("PV")
 def _pv(k, rate, periods, payment, fv=None, kind=None):
-    r, n, less, growth = _annuity(k, rate, periods)
+    r, n, growth, paid = _saved(k, rate, periods, payment, kind)
     f, m = _opt(k, fv), _opt(k, payment)
-    due = _due(k, r, kind)
+    huge = k.op(f"fcmp ogt {V} {growth.ssa}, {splat(1e300)}") if not growth.is_const else "zeroinitializer"
+
     def usual():
-        paid = k.arithmetic("/", k.arithmetic("*", k.arithmetic("*", m, due), less), r)
-        return neg(k, k.arithmetic("/", k.arithmetic("+", paid, f), growth))
+        return k.when(huge, REFUSED, neg(k, k.arithmetic("/", k.arithmetic("+", f, paid), growth)))
     return _zero_rate(k, r, lambda: neg(k, k.arithmetic("+", f, k.arithmetic("*", m, n))), usual)
 
 
 def _split(interest):
     def f(k, rate, period, periods, pv, fv=None, kind=None):
-        """The part of a payment that is interest, or the rest: interest is due on what is owed after the last one."""
+        """The part of a payment that pays back the loan, or the rest, which is interest.
+
+        The first part grows by the rate each period, so it follows from the period alone:
+        -(pv + fv) * rate * (1 + rate)^(period - 1 - periods) / (1 - (1 + rate)^-periods).
+        """
         if not (_opt(k, kind).is_const and _opt(k, kind).const == 0):
             raise Unsupported("IPMT or PPMT with payments at the start of a period")
         pay = _pmt(k, rate, periods, pv, fv)
-        r, before, less, growth = _annuity(k, rate, ("bin", "-", period, ("num", 1.0)))
-        paid = _zero_rate(k, r, lambda: before, lambda: k.arithmetic("/", less, r))
-        owed = k.arithmetic("+", k.arithmetic("*", _opt(k, pv), growth), k.arithmetic("*", pay, paid))
-        part = neg(k, k.arithmetic("*", owed, r))
-        out = part if interest else k.arithmetic("-", pay, part)
-        # What is owed near the end of a long loan at a high rate is a tiny difference of huge numbers: few digits survive.
-        grown = k.finite(k.arithmetic("*", _opt(k, pv), growth))
-        noise = k.op(f"fmul {V} {intrinsic(k, 'fabs', grown)}, {splat(2.0**-50)}")
-        limit = k.op(f"fmul {V} {intrinsic(k, 'fabs', k.finite(owed))}, {splat(1e-10)}")
-        lost = k.op(f"fcmp ogt {V} {noise}, {limit}")
-        out = k.when(lost, REFUSED, out)
+        r, _, _, growth = _annuity(k, rate, ("bin", "-", ("bin", "-", period, ("num", 1.0)), periods))
+        n, less = _annuity(k, rate, ("neg", periods))[1:3]
+        lent = k.arithmetic("+", _opt(k, pv), _opt(k, fv))
+        part = _zero_rate(k, r, lambda: k.arithmetic("/", lent, n), lambda: k.arithmetic("/", k.arithmetic("*", k.arithmetic("*", lent, r), growth), less))
+        out = k.arithmetic("-", pay, part) if interest else part
         at, end = k.strict(k.eval(period)), k.strict(k.eval(periods))
         outside = k.op(f"or {M} {k.op(f'fcmp olt {V} {at.ssa}, {splat(1.0)}')}, {k.op(f'fcmp ogt {V} {at.ssa}, {end.ssa}')}")
         return k.when(outside, "#NUM!", out)
@@ -912,6 +940,13 @@ def _irr(k, area, guess=("num", 0.1)):
     sane = k.op(f"fcmp ogt {V} {x}, {splat(1e-3)}")
     good = k.op(f"and {M} {settled}, {sane}")
     rate = k.op(f"fsub {V} {k.op(f'fdiv {V} {splat(1.0)}, {x}')}, {splat(1.0)}")
+    never = []
+    for test in ("oge", "ole"):
+        acc = "splat (i1 true)"
+        for v in flows:
+            acc = k.op(f"and {M} {acc}, {k.op(f'fcmp {test} {V} {v.ssa}, zeroinitializer')}")
+        never.append(acc)
     # Excel gives up in its own way when it finds no rate, so say so rather than guess which error it shows.
     out = k.op(f"select {M} {good}, {V} {rate}, {V} {error_const(REFUSED)}")
+    out = k.op(f"select {M} {k.op(f'or {M} {never[0]}, {never[1]}')}, {V} {error_const('#NUM!')}, {V} {out}")
     return k.carry(out, *flows, kinds=c.NUM | c.ERR)

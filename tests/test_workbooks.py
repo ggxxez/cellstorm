@@ -42,6 +42,7 @@ NUMBERS = [0.5, 1.0, 2.0, 3.0, 7.25, 40.0, -3.0, 11.0, 12.0, 13.0]
 @pytest.mark.parametrize("formula, python", [
     ("INT(A1)", math.floor),
     ("MOD(A1,3)", lambda x: x - 3 * math.floor(x / 3)),
+    ("MOD(A1,0.1)", lambda x: math.fmod(x, 0.1) if x > 0 else 0.1 - math.fmod(-x, 0.1)),
     ("ABS(A1)+SIGN(A1)", lambda x: abs(x) + (x > 0) - (x < 0)),
     ("MAX(A1,2,B1:B3)", lambda x: max(x, 5)),
     ("MIN(A1,2,B1:B3)", lambda x: min(x, 1)),
@@ -57,11 +58,11 @@ NUMBERS = [0.5, 1.0, 2.0, 3.0, 7.25, 40.0, -3.0, 11.0, 12.0, 13.0]
     ("1/(A1-1)", lambda x: ExcelError("#DIV/0!") if x == 1 else 1 / (x - 1)),
     ("IF(IF(A1>2,\"x\",\"y\")=\"X\",1,0)", lambda x: 1.0 if x > 2 else 0.0),
     ("CHOOSE(A1,10,20,30)", lambda x: [10.0, 20.0, 30.0][int(x) - 1] if 1 <= x < 4 else ExcelError("#VALUE!")),
-    ("INDEX(C1:C3,A1)", lambda x: [10.0, 20.0, 30.0][int(x) - 1] if 1 <= x < 4 else ExcelError("#UNSUPPORTED!") if 0 <= x < 1 else ExcelError("#REF!")),
+    ("INDEX(C1:C3,A1)", lambda x: [10.0, 20.0, 30.0][int(x) - 1] if 1 <= x < 4 else ExcelError("#UNSUPPORTED!" if 0 <= x < 1 else "#VALUE!" if x < 0 else "#REF!")),
     ("VLOOKUP(A1,B1:C3,2,FALSE)", lambda x: {1: 10.0, 3: 20.0, 5: 30.0}.get(x, ExcelError("#N/A"))),
     ("VLOOKUP(A1,B1:C3,2)", lambda x: 30.0 if x >= 5 else 20.0 if x >= 3 else 10.0 if x >= 1 else ExcelError("#N/A")),
     ("MATCH(A1,B1:B3,0)", lambda x: {1: 1.0, 3: 2.0, 5: 3.0}.get(x, ExcelError("#N/A"))),
-    ("ROUNDUP(A1/7,2)", lambda x: math.copysign(math.ceil(abs(x) / 7 * 100 - 1e-9) / 100, x)),
+    ("ROUNDUP(A1/7,2)", lambda x: math.copysign(math.floor(abs(x) / 7 * 100) / 100 + 0.01, x)),
     ("AND(A1>1,A1<10)", lambda x: 1 < x < 10),
     ("STDEV(A1,1,2)", lambda x: float(np.std([x, 1, 2], ddof=1))),
 ])
@@ -110,8 +111,8 @@ def test_loans(compute):
     for r, p in zip(rates[1:], pay[1:]):
         assert p == pytest.approx(1000 * r / (1 - (1 + r) ** -360), rel=1e-12)
     assert compute("IPMT(A1,7,36,-1000)+PPMT(A1,7,36,-1000)-PMT(A1,36,-1000)", rates) == pytest.approx([0] * 4, abs=1e-10)
-    # After 359 payments at 8% a period, the amount owed is lost in rounding.
-    assert compute("IPMT(A1,360,360,-10000)", [0.005, 0.08])[1] == "#UNSUPPORTED!"
+    # The last payment of a long loan at a high rate, where the amount owed is a tiny difference of huge numbers.
+    assert compute("IPMT(A1,360,360,-10000)", [0.08])[0] == pytest.approx(59.25925925931424, rel=1e-12)
     assert compute("PV(A1,36,PMT(A1,36,-1000))", rates) == pytest.approx([-1000] * 4)
     assert compute("NPV(IRR(B1:B4),B1:B4)*0+IRR(B1:B4)*A1", [1.0], B1=-1000, B2=300, B3=420, B4=680) == pytest.approx([0.1634056], rel=1e-6)
 
